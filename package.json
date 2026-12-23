@@ -1,0 +1,22 @@
+{
+  "name": "z-gym",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Z Gym - Smart Gym Management System (React + Express + PostgreSQL + Prisma)",
+  "workspaces": ["client", "server"],
+  "scripts": {
+    "dev:server": "npm run dev --workspace server",
+    "dev:client": "npm run dev --workspace client",
+    "build": "npm run build --workspace server && npm run build --workspace client",
+    "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace client",
+    "lint": "npm run lint --workspace server && npm run lint --workspace client",
+    "test": "npm run test --workspace server",
+    "test:unit": "npm run test:unit --workspace server",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css,md}\" --ignore-path .gitignore",
+    "db:migrate": "npm run prisma:migrate --workspace server",
+    "db:seed": "npm run prisma:seed --workspace server"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3"
+  }
+}

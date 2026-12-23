@@ -1,0 +1,37 @@
+@import 'tailwindcss';
+
+/* Design tokens: "iron" is the dark gym-floor colour used for navigation,
+   "brand" is the teal used for actions, "chalk" is the page background. */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --color-iron-950: #111a22;
+  --color-iron-900: #17212b;
+  --color-iron-800: #1f2c39;
+  --color-iron-700: #2d3d4d;
+  --color-iron-300: #a9b7c4;
+  --color-chalk: #f4f6f5;
+  --color-brand-50: #e7f6f6;
+  --color-brand-100: #c8ebec;
+  --color-brand-500: #13959f;
+  --color-brand-600: #0e7c86;
+  --color-brand-700: #0b636b;
+}
+
+body {
+  background-color: var(--color-chalk);
+  color: #1e293b;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

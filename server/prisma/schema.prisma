@@ -1,0 +1,345 @@
+// Prisma schema = the single source of truth for the database structure.
+// After editing this file run:  npx prisma migrate dev --name <describe_change>
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+
+enum Role {
+  ADMIN
+  RECEPTIONIST
+  TRAINER
+  MEMBER
+}
+
+enum MembershipStatus {
+  PENDING   // starts in the future (e.g. a renewal waiting for the current plan to end)
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PAID
+  PENDING
+  FAILED
+  CANCELLED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+enum AlertType {
+  INACTIVITY
+  EXPIRING_SOON
+  ATTENDANCE_DROP
+}
+
+enum AlertStatus {
+  OPEN
+  RESOLVED
+}
+
+// ---------- Accounts ----------
+
+// Every person who can log in has a User row. Member / Trainer rows hold the role-specific profile.
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  phone        String?
+  role         Role
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  member          Member?          // one-to-one (only when role = MEMBER)
+  trainer         Trainer?         // one-to-one (only when role = TRAINER)
+  notifications   Notification[]
+  activityLogs    ActivityLog[]
+  recordedPayments Payment[]       @relation("PaymentRecordedBy")
+  resolvedAlerts  RetentionAlert[] @relation("AlertResolvedBy")
+
+  @@index([role])
+}
+
+model Member {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @unique
+  qrCode           String    @unique // value the receptionist scans / types at the front desk
+  dateOfBirth      DateTime? @db.Date
+  gender           String?
+  address          String?
+  emergencyContact String?
+  joinedAt         DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user            User              @relation(fields: [userId], references: [id])
+  memberships     Membership[]
+  payments        Payment[]
+  attendances     Attendance[]
+  bookings        TrainerBooking[]
+  workoutPlans    WorkoutPlan[]
+  workoutProgress WorkoutProgress[]
+  alerts          RetentionAlert[]
+
+  @@index([joinedAt])
+}
+
+model Trainer {
+  id              Int      @id @default(autoincrement())
+  userId          Int      @unique
+  specialization  String
+  experienceYears Int      @default(0)
+  bio             String?
+  isAvailable     Boolean  @default(true) // trainer is accepting new bookings
+  isActive        Boolean  @default(true) // trainer still works at the gym
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user         User                  @relation(fields: [userId], references: [id])
+  availability TrainerAvailability[]
+  bookings     TrainerBooking[]
+  workoutPlans WorkoutPlan[]
+}
+
+// Weekly recurring availability, e.g. Monday 09:00-12:00 (gym local time).
+model TrainerAvailability {
+  id        Int    @id @default(autoincrement())
+  trainerId Int
+  dayOfWeek Int    // 0 = Sunday ... 6 = Saturday
+  startTime String // "HH:MM"
+  endTime   String // "HH:MM"
+
+  trainer Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  @@index([trainerId, dayOfWeek])
+}
+
+// ---------- Memberships & payments ----------
+
+model MembershipPlan {
+  id           Int      @id @default(autoincrement())
+  name         String   @unique
+  description  String?
+  durationDays Int
+  price        Decimal  @db.Decimal(10, 2)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships Membership[]
+}
+
+// One row per purchased subscription. Renewals create NEW rows, so history is never overwritten.
+model Membership {
+  id            Int              @id @default(autoincrement())
+  memberId      Int
+  planId        Int
+  startDate     DateTime
+  endDate       DateTime
+  price         Decimal          @db.Decimal(10, 2) // price at purchase time (plans can change later)
+  status        MembershipStatus @default(ACTIVE)
+  renewedFromId Int?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  member      Member       @relation(fields: [memberId], references: [id])
+  plan        MembershipPlan @relation(fields: [planId], references: [id])
+  renewedFrom Membership?  @relation("MembershipRenewals", fields: [renewedFromId], references: [id])
+  renewals    Membership[] @relation("MembershipRenewals")
+  payments    Payment[]
+
+  @@index([memberId, status])
+  @@index([endDate])
+}
+
+model Payment {
+  id               Int           @id @default(autoincrement())
+  memberId         Int
+  membershipId     Int?
+  amount           Decimal       @db.Decimal(10, 2)
+  method           PaymentMethod
+  status           PaymentStatus @default(PAID)
+  receiptReference String        @unique
+  paidAt           DateTime      @default(now())
+  notes            String?
+  recordedById     Int?
+  createdAt        DateTime      @default(now())
+
+  member       Member      @relation(fields: [memberId], references: [id])
+  membership   Membership? @relation(fields: [membershipId], references: [id])
+  recordedBy   User?       @relation("PaymentRecordedBy", fields: [recordedById], references: [id])
+
+  @@index([memberId])
+  @@index([membershipId])
+  @@index([paidAt])
+  @@index([status])
+}
+
+// ---------- Attendance ----------
+
+model Attendance {
+  id             Int       @id @default(autoincrement())
+  memberId       Int
+  checkInAt      DateTime  @default(now())
+  checkOutAt     DateTime?
+  attendanceDate DateTime  @db.Date // gym-local calendar day, used to allow only ONE check-in per day
+
+  member Member @relation(fields: [memberId], references: [id])
+
+  @@unique([memberId, attendanceDate])
+  @@index([attendanceDate])
+  @@index([checkInAt])
+}
+
+// ---------- Trainer bookings ----------
+
+model TrainerBooking {
+  id          Int           @id @default(autoincrement())
+  memberId    Int
+  trainerId   Int
+  startTime   DateTime
+  endTime     DateTime
+  status      BookingStatus @default(CONFIRMED)
+  notes       String?
+  cancelledAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  member  Member  @relation(fields: [memberId], references: [id])
+  trainer Trainer @relation(fields: [trainerId], references: [id])
+
+  @@index([trainerId, startTime, endTime])
+  @@index([memberId, startTime])
+}
+
+// ---------- Workout plans ----------
+
+model WorkoutPlan {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String?
+  memberId    Int
+  trainerId   Int?
+  startDate   DateTime  @db.Date
+  endDate     DateTime? @db.Date
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  member    Member            @relation(fields: [memberId], references: [id])
+  trainer   Trainer?          @relation(fields: [trainerId], references: [id])
+  exercises WorkoutExercise[]
+  progress  WorkoutProgress[]
+
+  @@index([memberId])
+  @@index([trainerId])
+}
+
+model WorkoutExercise {
+  id              Int     @id @default(autoincrement())
+  planId          Int
+  name            String
+  instructions    String?
+  sets            Int
+  reps            Int
+  durationMinutes Int?
+  restSeconds     Int?
+  orderIndex      Int
+
+  plan     WorkoutPlan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  progress WorkoutProgress[]
+
+  @@index([planId, orderIndex])
+}
+
+// A log entry: "member did this on this day". exerciseId is optional (log a whole session or one exercise).
+model WorkoutProgress {
+  id            Int      @id @default(autoincrement())
+  memberId      Int
+  planId        Int
+  exerciseId    Int?
+  setsCompleted Int?
+  repsCompleted Int?
+  weightKg      Decimal? @db.Decimal(6, 2)
+  notes         String?
+  completedAt   DateTime @default(now())
+
+  member   Member           @relation(fields: [memberId], references: [id])
+  plan     WorkoutPlan      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  exercise WorkoutExercise? @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
+
+  @@index([memberId, completedAt])
+  @@index([planId])
+}
+
+// ---------- Retention alerts, notifications, logs ----------
+
+model RetentionAlert {
+  id           Int         @id @default(autoincrement())
+  memberId     Int
+  type         AlertType
+  status       AlertStatus @default(OPEN)
+  message      String
+  createdAt    DateTime    @default(now())
+  resolvedAt   DateTime?
+  resolvedById Int?
+
+  member     Member @relation(fields: [memberId], references: [id])
+  resolvedBy User?  @relation("AlertResolvedBy", fields: [resolvedById], references: [id])
+
+  @@index([status, type])
+  @@index([memberId, type, status])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  title     String
+  message   String
+  type      String   @default("GENERAL")
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+}
+
+model ActivityLog {
+  id        Int      @id @default(autoincrement())
+  actorId   Int?
+  action    String
+  entity    String
+  entityId  Int?
+  details   String?
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
