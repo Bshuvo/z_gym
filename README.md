@@ -1,4 +1,4 @@
-**🔗 Live Demo:** [https://your-live-link.example.com](https://your-live-link.example.com)
+
 
 # Z Gym: Smart Gym Management System
 
